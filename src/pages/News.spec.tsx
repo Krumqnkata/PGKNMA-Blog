@@ -33,7 +33,7 @@ describe("news page", () => {
     await user.type(screen.getByRole("searchbox"), " финал ");
     await vi.waitFor(() => expect(getPosts).toHaveBeenLastCalledWith("финал"));
     await vi.waitFor(() => expect(screen.queryByRole("link", { name: "Концерт" })).not.toBeInTheDocument());
-    expect(screen.getByRole("link", { name: "Роботика" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Роботика" })).toBeInTheDocument();
   });
 
   it("filters by category without asking the server again", async () => {
