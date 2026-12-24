@@ -1,4 +1,4 @@
-import type { Post, PostGalleryImage } from "@/lib/api";
+import type { Post, PostCard, PostGalleryImage } from "@/lib/api";
 import { siteDateKey } from "@/lib/date-time";
 
 export interface GalleryAlbum {
@@ -6,10 +6,12 @@ export interface GalleryAlbum {
   title: string;
   date: string;
   schoolYear: string;
+  /** Every photo of an opened album; only the cover in a list of albums. */
   photos: PostGalleryImage[];
+  photoCount: number;
 }
 
-export function albumFromPost(post: Post, now = Date.now()): GalleryAlbum | null {
+export function albumFromPost(post: Post | PostCard, now = Date.now()): GalleryAlbum | null {
   const date = post.published_at || post.created_at;
   if (!post.published || !post.allowed || !Number.isFinite(Date.parse(date)) || Date.parse(date) > now) return null;
 
@@ -28,10 +30,13 @@ export function albumFromPost(post: Post, now = Date.now()): GalleryAlbum | null
 
   const [year, month] = siteDateKey(date).split("-").map(Number);
   const startYear = month >= 9 ? year : year - 1;
-  return { id: post.id, title: post.title, date, schoolYear: `${startYear}/${startYear + 1}`, photos };
+  return {
+    id: post.id, title: post.title, date, schoolYear: `${startYear}/${startYear + 1}`,
+    photos, photoCount: "photo_count" in post ? post.photo_count : photos.length,
+  };
 }
 
-export function albumsFromPosts(posts: Post[], now = Date.now()): GalleryAlbum[] {
+export function albumsFromPosts(posts: (Post | PostCard)[], now = Date.now()): GalleryAlbum[] {
   return posts.map((post) => albumFromPost(post, now))
     .filter((album): album is GalleryAlbum => album !== null)
     .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || b.id - a.id);

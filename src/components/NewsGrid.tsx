@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Calendar, ArrowRight, Eye } from "lucide-react";
-import type { Post } from "@/lib/api";
+import type { PostCard } from "@/lib/api";
 import { usePosts } from "@/hooks/use-posts";
 import { formatSiteDate } from "@/lib/date-time";
 import { formatMonthlyViews } from "@/lib/post-analytics";
@@ -10,7 +10,7 @@ import { LoadingCaption } from "@/components/query/QueryStates";
 import { SiteArt } from "@/components/art/SiteArt";
 import { FittedImage } from "@/components/FittedImage";
 
-const displayCategories = (post: Post) => {
+const displayCategories = (post: PostCard) => {
   const names = post.categories.map((c) => c.full_name);
   if (names.length === 0) return "Без категория";
   if (names.length <= 2) return names.join(" · ");
@@ -21,13 +21,6 @@ const NewsGrid = () => {
   const { data, isPending: loading, error: queryError } = usePosts();
   const posts = data?.slice(0, 6) || [];
   const error = queryError?.message;
-
-  const getReadTime = (content: string, hook: string) => {
-    const text = `${content} ${hook}`;
-    const wordsPerMinute = 200;
-    const wordCount = text.split(/\s+/).filter(Boolean).length;
-    return Math.ceil(wordCount / wordsPerMinute);
-  };
 
   return (
     <section id="home-news" className="relative scroll-mt-[calc(var(--site-header-height)+var(--header-greeting-height))] overflow-hidden border-b border-border py-10 lg:py-14">
@@ -103,7 +96,7 @@ const NewsGrid = () => {
                             <Eye className="h-3 w-3 sm:h-4 sm:w-4" />
                             {formatMonthlyViews(posts[0].views_this_month)}
                           </span>
-                          <span className="opacity-80 whitespace-nowrap">{getReadTime(posts[0].content, posts[0].hook)} мин. четене</span>
+                          <span className="opacity-80 whitespace-nowrap">{posts[0].read_time} мин. четене</span>
                         </div>
                         
                         <h3 className="mb-2 sm:mb-4 text-xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tighter group-hover:text-primary transition-colors">
@@ -150,7 +143,7 @@ const NewsGrid = () => {
                           <Calendar className="h-3 w-3" />
                           <span>{formatSiteDate(item.published_at || item.created_at)}</span>
                           <span className="mx-1">•</span>
-                          {getReadTime(item.content, item.hook)} мин. четене
+                          {item.read_time} мин. четене
                           <span className="flex basis-full items-center gap-1"><Eye className="h-3 w-3" />{formatMonthlyViews(item.views_this_month)}</span>
                         </div>
                       </div>

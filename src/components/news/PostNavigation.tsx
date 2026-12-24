@@ -2,13 +2,13 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { FittedImage } from "@/components/FittedImage";
-import type { Post } from "@/lib/api";
+import type { Post, PostCard } from "@/lib/api";
 import { formatSiteDate } from "@/lib/date-time";
 import { cn } from "@/lib/utils";
 
 interface PostNavigationProps {
   post: Post;
-  posts: Post[];
+  posts: PostCard[];
 }
 
 /** Older / newer links shown right after a post, so reading never ends in a dead end. */

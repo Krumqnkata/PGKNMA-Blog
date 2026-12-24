@@ -7,6 +7,7 @@ import { getEvents, Event as EventType } from "@/lib/api"; // Import getEvents a
 import { parseISO } from 'date-fns';
 import { ContentSkeleton, QueryEmptyState, QueryErrorState } from "@/components/query/QueryStates";
 import { formatSiteDate, formatSiteDateTime } from "@/lib/date-time";
+import { isCurrentOrUpcoming } from "@/lib/event-dates";
 import { SiteArt } from "@/components/art/SiteArt";
 
 const Events = () => {
@@ -36,7 +37,7 @@ const Events = () => {
 
   const upcomingEvents = Array.isArray(events)
     ? events
-        .filter(event => parseISO(event.start_datetime) >= new Date())
+        .filter((event) => isCurrentOrUpcoming(event))
         .sort((a, b) => parseISO(a.start_datetime).getTime() - parseISO(b.start_datetime).getTime())
         .slice(0, 3)
     : []; 

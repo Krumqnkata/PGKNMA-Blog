@@ -24,6 +24,7 @@ import {
   getPollStatistics,
 } from "@/lib/api";
 import { useResilientTVQuery } from "@/hooks/use-resilient-tv-query";
+import { isCurrentOrUpcoming } from "@/lib/event-dates";
 
 interface PollStatistics {
   leaderboard: LeaderboardEntry[];
@@ -62,7 +63,7 @@ const TVScreen = () => {
     [pollQuery.data?.leaderboard],
   );
   const upcomingEvents = useMemo(
-    () => [...(eventsQuery.data ?? [])].filter((event) => new Date(event.start_datetime).getTime() > Date.now()).sort((a, b) => new Date(a.start_datetime).getTime() - new Date(b.start_datetime).getTime()).slice(0, 3),
+    () => [...(eventsQuery.data ?? [])].filter((event) => isCurrentOrUpcoming(event)).sort((a, b) => new Date(a.start_datetime).getTime() - new Date(b.start_datetime).getTime()).slice(0, 3),
     [eventsQuery.data],
   );
 

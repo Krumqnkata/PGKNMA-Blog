@@ -37,7 +37,7 @@ export function useUsernameValidation(value: string, currentUsername?: string): 
     return {
       isChecking: false,
       isValid: false,
-      errors: [query.error instanceof Error ? query.error.message : "Грешка при проверката на името."],
+      errors: [query.error instanceof Error ? query.error.message : "Не можа да се провери дали името е свободно."],
     };
   }
 
@@ -67,7 +67,7 @@ export function usePasswordValidation(value: string): ValidationState {
     return {
       isChecking: false,
       isValid: false,
-      errors: [query.error instanceof Error ? query.error.message : "Грешка при валидация на паролата."],
+      errors: [query.error instanceof Error ? query.error.message : "Паролата не можа да се провери."],
     };
   }
 

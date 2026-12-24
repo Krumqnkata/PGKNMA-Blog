@@ -37,7 +37,7 @@ const Register = () => {
       const result = await resendVerificationEmail(registrationResult.email);
       setResendMessage(result.detail);
     } catch (caughtError: unknown) {
-      setResendMessage(caughtError instanceof Error ? caughtError.message : "Неуспешно повторно изпращане.");
+      setResendMessage(caughtError instanceof Error ? caughtError.message : "Писмото не беше изпратено. Опитайте пак след малко.");
     } finally {
       setResendLoading(false);
     }

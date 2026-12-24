@@ -80,8 +80,8 @@ const SOURCE_LABELS: Partial<Record<AssistantAnswerSource, string>> = {
 };
 
 /**
- * Floating AI assistant. It answers from the site's rules first and asks the
- * AI only when there is no ready answer. Logged-in users get their
+ * Floating AI assistant. The server decides who answers: the AI with facts from
+ * the site, or a ready answer when the AI is off. Logged-in users get their
  * conversations saved on the server; anonymous visitors keep them in this browser.
  */
 const AIAssistant = () => {

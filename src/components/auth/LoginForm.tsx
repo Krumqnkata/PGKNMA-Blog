@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Turnstile } from "@marsidev/react-turnstile";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import type { CredentialResponse } from "@react-oauth/google";
 import { AlertCircle, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 
@@ -33,6 +33,7 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
   const [resendMessage, setResendMessage] = useState("");
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
 
+  const turnstileRef = useRef<TurnstileInstance | null>(null);
   const googleContainerRef = useRef<HTMLDivElement>(null);
   const [googleButtonWidth, setGoogleButtonWidth] = useState("200");
 
@@ -53,7 +54,7 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
     setError("");
     setLoading(true);
     try {
-      if (!credentialResponse.credential) throw new Error("Не бе получен токен от Google.");
+      if (!credentialResponse.credential) throw new Error("Google не потвърди профила ти. Опитай пак.");
       await loginWithGoogle(credentialResponse.credential);
       toast({
         title: "Успешен вход",
@@ -61,7 +62,7 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
       });
     } catch (err: unknown) {
       console.error("Неуспешен вход с Google:", err);
-      setError(err instanceof Error ? err.message : "Неуспешно влизане с Google профил");
+      setError(err instanceof Error ? err.message : "Входът с Google не успя. Опитай пак.");
     } finally {
       setLoading(false);
     }
@@ -81,10 +82,12 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
       await login({ username, password, captcha_answer: turnstileToken });
     } catch (err: unknown) {
       console.error("Неуспешно влизане:", err);
-      setError(err instanceof Error ? err.message : "Грешно потребителско име или парола");
+      setError(err instanceof Error ? err.message : "Входът не успя. Опитай пак.");
       setNeedsEmailVerification(err instanceof ApiResponseError && err.code === "email_not_verified");
-      // A token works only once, so the next attempt needs a new one.
+      // A token works only once: clear it and ask the widget for a new one,
+      // otherwise the button stays disabled until the page is reloaded.
       setTurnstileToken(null);
+      turnstileRef.current?.reset();
     } finally {
       setLoading(false);
     }
@@ -101,7 +104,7 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
       const response = await resendVerificationEmail(verificationEmail.trim());
       setResendMessage(response.detail);
     } catch (err: unknown) {
-      setResendMessage(err instanceof Error ? err.message : "Неуспешно повторно изпращане.");
+      setResendMessage(err instanceof Error ? err.message : "Писмото не беше изпратено. Опитай пак след малко.");
     } finally {
       setResendLoading(false);
     }
@@ -151,12 +154,11 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
 
       <div className="flex max-w-full justify-center overflow-x-auto py-2">
         <Turnstile
+          ref={turnstileRef}
           siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY || ""}
-          onSuccess={(token) => {
-            setTurnstileToken(token);
-            setError("");
-          }}
+          onSuccess={setTurnstileToken}
           onExpire={() => setTurnstileToken(null)}
+          onError={() => setError("Проверката, че не си робот, не се зареди. Презареди страницата и опитай пак.")}
         />
       </div>
 
@@ -198,7 +200,7 @@ export function LoginForm({ registerHref, onRegisterClick }: LoginFormProps) {
       <div className="flex w-full max-w-full justify-center overflow-hidden" ref={googleContainerRef}>
         <GoogleLoginButton
           onSuccess={handleGoogleSuccess}
-          onError={() => setError("Грешка при влизане с Google акаунт.")}
+          onError={() => setError("Входът с Google не успя. Опитай пак.")}
           theme="filled_blue"
           shape="rectangular"
           text="signin_with"

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { CredentialResponse } from "@react-oauth/google";
 import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
-import { Turnstile } from "@marsidev/react-turnstile";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { CheckCircle2, Eye, EyeOff, Loader2, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,7 @@ export function RegistrationForm({
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const turnstileRef = useRef<TurnstileInstance | null>(null);
   const googleContainerRef = useRef<HTMLDivElement>(null);
   const [googleButtonWidth, setGoogleButtonWidth] = useState("200");
 
@@ -68,7 +69,7 @@ export function RegistrationForm({
     setError("");
     setLocalLoading(true);
     try {
-      if (!response.credential) throw new Error("Не бе получен токен от Google.");
+      if (!response.credential) throw new Error("Google не потвърди профила ти. Опитай пак.");
       await loginWithGoogle(response.credential);
       markWelcomePending();
       toast({
@@ -80,7 +81,7 @@ export function RegistrationForm({
       setError(
         caughtError instanceof Error
           ? caughtError.message
-          : "Неуспешно влизане с Google профил",
+          : "Входът с Google не успя. Опитай пак.",
       );
     } finally {
       setLocalLoading(false);
@@ -134,9 +135,11 @@ export function RegistrationForm({
       const message =
         caughtError instanceof Error
           ? caughtError.message
-          : "Неуспешна регистрация. Моля, опитайте отново.";
+          : "Регистрацията не успя. Опитай пак.";
       setError(message);
+      // A token works only once: ask the widget for a new one, or the button stays disabled.
       setTurnstileToken(null);
+      turnstileRef.current?.reset();
       toast({ title: "Грешка при регистрация", description: message, variant: "destructive" });
     } finally {
       setLocalLoading(false);
@@ -239,10 +242,11 @@ export function RegistrationForm({
 
       <div className="flex max-w-full justify-center overflow-x-auto py-2">
         <Turnstile
+          ref={turnstileRef}
           siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY || ""}
-          onSuccess={(token) => { setTurnstileToken(token); setError(""); }}
+          onSuccess={setTurnstileToken}
           onExpire={() => setTurnstileToken(null)}
-          onError={() => setError("Грешка при проверката за сигурност.")}
+          onError={() => setError("Проверката, че не си робот, не се зареди. Презареди страницата и опитай пак.")}
         />
       </div>
 
@@ -265,7 +269,7 @@ export function RegistrationForm({
       </div>
 
       <div className="flex w-full max-w-full justify-center overflow-hidden" ref={googleContainerRef}>
-        <GoogleLoginButton onSuccess={handleGoogleSuccess} onError={() => setError("Грешка при влизане с Google акаунт.")} theme="filled_blue" shape="rectangular" text="signup_with" width={googleButtonWidth} />
+        <GoogleLoginButton onSuccess={handleGoogleSuccess} onError={() => setError("Входът с Google не успя. Опитай пак.")} theme="filled_blue" shape="rectangular" text="signup_with" width={googleButtonWidth} />
       </div>
     </form>
   );

@@ -100,7 +100,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 localStorage.setItem('user', JSON.stringify(loggedInUser));
                 setSessionExpired(false);
             } else {
-                throw new Error('Login failed: No tokens returned');
+                throw new Error('Входът не успя. Опитайте пак след малко.');
             }
         } finally {
             setLoading(false);
@@ -119,7 +119,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 localStorage.setItem('user', JSON.stringify(data.user));
                 setSessionExpired(false);
             } else {
-                throw new Error('Google Login failed: No tokens returned');
+                throw new Error('Входът с Google не успя. Опитайте пак след малко.');
             }
         } finally {
             setLoading(false);

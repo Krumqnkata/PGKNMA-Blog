@@ -64,7 +64,7 @@ const BellSongForm = () => {
         title: "Грешка при изпращане!",
         description: error instanceof Error
           ? error.message
-          : "Неуспешно изпращане на предложението. Моля, опитайте отново.",
+          : "Предложението не беше изпратено. Опитайте пак.",
         variant: "destructive",
       });
     }

@@ -2,6 +2,7 @@ import type { jsPDF } from "jspdf";
 
 import boldUrl from "@/assets/fonts/sofia-sans/SofiaSans-Bold.ttf?url";
 import regularUrl from "@/assets/fonts/sofia-sans/SofiaSans-Regular.ttf?url";
+import { siteFetch } from "@/lib/api_auth";
 
 /** The family name to pass to `doc.setFont` or autoTable `styles.font` after `addSiteFont`. */
 export const PDF_FONT = "SofiaSans";
@@ -17,7 +18,7 @@ const toBase64 = (buffer: ArrayBuffer) => {
 };
 
 const loadFont = async (url: string) => {
-  const response = await fetch(url);
+  const response = await siteFetch(url);
   if (!response.ok) throw new Error("Шрифтът за PDF файла не можа да се зареди.");
   return toBase64(await response.arrayBuffer());
 };

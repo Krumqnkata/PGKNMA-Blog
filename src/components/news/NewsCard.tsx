@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { FittedImage } from "@/components/FittedImage";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Post } from "@/lib/api";
+import type { PostCard } from "@/lib/api";
 import { formatSiteDate } from "@/lib/date-time";
 import { formatMonthlyViews } from "@/lib/post-analytics";
 import { getPostShareUrl } from "@/lib/share";
@@ -13,11 +13,11 @@ import { publicProfilePath } from '@/lib/public-profile';
 import SiteRoleBadge from '@/components/SiteRoleBadge';
 
 interface NewsCardProps {
-  article: Post;
+  article: PostCard;
   priority?: boolean;
 }
 
-async function shareArticle(article: Post) {
+async function shareArticle(article: PostCard) {
   const url = getPostShareUrl(article.id);
 
   try {
@@ -34,7 +34,7 @@ async function shareArticle(article: Post) {
   }
 }
 
-const displayCategories = (article: Post) => {
+const displayCategories = (article: PostCard) => {
   const names = article.categories.map((c) => c.full_name);
   if (names.length === 0) return "Без категория";
   if (names.length <= 2) return names.join(" · ");
