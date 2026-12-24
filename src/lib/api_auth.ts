@@ -54,8 +54,32 @@ const requestHeaders = (init: RequestInit | undefined, token: string | null): He
 
 const originalFetch = window.fetch;
 
+const readableError = (error: unknown, message: string) => {
+  if (error instanceof DOMException && error.name === "AbortError") return error;
+  console.error(error);
+  return new Error(message);
+};
+
+/**
+ * fetch whose errors can be shown to people. The browser's own are in English
+ * („Failed to fetch“, „Unexpected token '<'…“).
+ */
+export const siteFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  let response: Response;
+  try {
+    response = await originalFetch(input, init);
+  } catch (error) {
+    throw readableError(error, "Няма връзка със сайта. Проверете интернета и опитайте пак.");
+  }
+  const readJson = response.json.bind(response);
+  response.json = () => readJson().catch((error: unknown) => {
+    throw readableError(error, "Отговорът на сайта не пристигна цял. Презаредете страницата и опитайте пак.");
+  });
+  return response;
+};
+
 export const authFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-  const performRequest = (token: string | null) => originalFetch(input, {
+  const performRequest = (token: string | null) => siteFetch(input, {
     ...init,
     headers: requestHeaders(init, token),
   });
@@ -73,15 +97,15 @@ export const authFetch = async (input: RequestInfo | URL, init?: RequestInit): P
   isRefreshing = true;
   try {
     const refreshToken = getRefreshToken();
-    if (!refreshToken) throw new Error("Няма наличен токен за опресняване.");
+    if (!refreshToken) throw new Error("Сесията изтече. Влезте отново.");
 
-    const refreshResponse = await originalFetch(apiUrl("/api/auth/token/refresh/"), {
+    const refreshResponse = await siteFetch(apiUrl("/api/auth/token/refresh/"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh: refreshToken }),
     });
     if (!refreshResponse.ok) {
-      const message = "Сесията е изтекла или е прекратена. Моля, влезте отново.";
+      const message = "Сесията изтече или е прекратена от друго устройство. Влезте отново.";
       clearAuth(message);
       throw new Error(message);
     }

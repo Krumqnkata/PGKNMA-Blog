@@ -18,6 +18,12 @@ describe("article albums", () => {
     expect(gallery.map(({ id }) => id)).toEqual([1, 2, 3, 4]);
   });
 
+  it("counts every photograph when the list carries only the cover", () => {
+    const card = { ...post(), photo_count: 7, read_time: 1 };
+    expect(albumFromPost(card, now)?.photoCount).toBe(7);
+    expect(albumFromPost(post({ gallery: [photo(1), photo(2)] }), now)?.photoCount).toBe(2);
+  });
+
   it("sorts by publication date, falling back to creation date for older articles", () => {
     expect(albumsFromPosts([post({ id: 1 }), post({ id: 2, published_at: "2026-09-20T09:00:00Z" }), post({ id: 3, created_at: "2026-08-10T09:00:00Z" })], now).map(({ id }) => id)).toEqual([2, 3, 1]);
   });

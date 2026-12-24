@@ -70,7 +70,7 @@ const AccountSettings = () => {
 
   const handleGoogleLink = (response: CredentialResponse) => {
     if (!response.credential) {
-      toast({ title: "Грешка", description: "Не бе получен токен от Google.", variant: "destructive" });
+      toast({ title: "Грешка", description: "Google не потвърди профила ви. Опитайте пак.", variant: "destructive" });
       return;
     }
     googleLinkMutation.mutate({ credential: response.credential, currentPassword: googleLinkPassword });
@@ -116,7 +116,7 @@ const AccountSettings = () => {
               </div>
               <div className="max-w-full overflow-hidden">
                 {googleClientId ? (
-                  <GoogleLoginButton onSuccess={handleGoogleLink} onError={() => toast({ title: "Грешка", description: "Неуспешно удостоверяване с Google.", variant: "destructive" })} theme="filled_blue" shape="rectangular" text="continue_with" width="300" />
+                  <GoogleLoginButton onSuccess={handleGoogleLink} onError={() => toast({ title: "Грешка", description: "Връзката с Google не успя. Опитайте пак.", variant: "destructive" })} theme="filled_blue" shape="rectangular" text="continue_with" width="300" />
                 ) : (
                   <p className="text-sm text-muted-foreground">Входът с Google още не е конфигуриран.</p>
                 )}

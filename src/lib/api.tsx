@@ -1,4 +1,4 @@
-import { apiRequest, API_BASE_URL, resolveApiUrl } from './api_auth';
+import { apiRequest, API_BASE_URL, resolveApiUrl, siteFetch } from './api_auth';
 
 export interface PostDocument {
     id: number;
@@ -48,9 +48,33 @@ export interface Post {
     images: string[];
     gallery: PostGalleryImage[];
     documents: PostDocument[];
+    /** Videos kept on our own server; only the ones ready to play. */
+    videos: PostVideo[];
     /** „Накратко“ AI summary. Empty when the feature is off or not generated yet. */
     ai_summary?: string;
 }
+
+export interface PostVideo {
+    id: number;
+    title: string;
+    video_url: string;
+    poster_url: string | null;
+    /** Seconds. */
+    duration: number;
+    width: number;
+    height: number;
+}
+
+/** A post in a list: no text, documents or videos, and only the cover photo in `gallery`. */
+export interface PostCard extends Omit<
+    Post,
+    'content' | 'images' | 'documents' | 'videos' | 'ai_summary' | 'author_avatar_url' | 'author_equipped_rewards'
+> {
+    photo_count: number;
+    /** Minutes. */
+    read_time: number;
+}
+
 // Helper to safely extract array from DRF paginated response or plain array
 export function normalizeArray<T>(data: unknown): T[] {
     if (Array.isArray(data)) {
@@ -99,11 +123,48 @@ const errorValueToText = (value: unknown): string[] => {
     return [];
 };
 
+/** What people see in front of an error about one field. Without a name here only the error is shown. */
+const FIELD_LABELS: Record<string, string> = {
+    username: 'Потребителско име',
+    new_username: 'Ново потребителско име',
+    email: 'Имейл',
+    password: 'Парола',
+    password2: 'Повторена парола',
+    current_password: 'Сегашна парола',
+    new_password: 'Нова парола',
+    new_password_confirm: 'Повторена нова парола',
+    first_name: 'Име',
+    last_name: 'Фамилия',
+    name: 'Име',
+    message: 'Съобщение',
+    reason: 'Причина',
+    content: 'Текст',
+    question: 'Въпрос',
+    title: 'Заглавие',
+    link: 'Линк',
+    slot: 'Кога да звучи',
+    note: 'Бележка',
+    image: 'Снимка',
+    avatar: 'Снимка',
+};
+
+/** The likely reason and what to do, when the server sent no text of its own. */
+const statusHint = (status: number) => {
+    if (status === 401) return 'Влезте в профила си и опитайте пак.';
+    if (status === 403) return 'Нямате права за това.';
+    if (status === 404) return 'Може да е изтрито или преместено.';
+    if (status === 413) return 'Файлът е твърде голям.';
+    if (status === 429) return 'Твърде много опити за кратко време. Опитайте пак след малко.';
+    if (status >= 500) return 'Сайтът има проблем в момента. Опитайте пак след малко.';
+    return 'Презаредете страницата и опитайте пак.';
+};
+
 /** Converts Django/DRF error payloads into clear messages for the interface. */
 export async function getApiErrorMessage(response: Response, fallback: string): Promise<string> {
+    const withHint = `${fallback} ${statusHint(response.status)}`;
     const payload = await response.json().catch(() => null) as unknown;
     if (typeof payload === "string" && payload.trim()) return payload;
-    if (!payload || typeof payload !== "object") return fallback;
+    if (!payload || typeof payload !== "object") return withHint;
 
     const data = payload as ApiErrorPayload;
     for (const key of ["detail", "message", "error"]) {
@@ -114,10 +175,10 @@ export async function getApiErrorMessage(response: Response, fallback: string): 
 
     const messages = Object.entries(data).flatMap(([field, value]) =>
         errorValueToText(value).map((message) =>
-            field === "non_field_errors" ? message : `${field.replace(/_/g, " ")}: ${message}`
+            FIELD_LABELS[field] ? `${FIELD_LABELS[field]}: ${message}` : message
         )
     );
-    return messages.length ? messages.join(" ") : fallback;
+    return messages.length ? messages.join(" ") : withHint;
 }
 
 async function createApiResponseError(response: Response, fallback: string) {
@@ -132,16 +193,18 @@ async function createApiResponseError(response: Response, fallback: string) {
     return new ApiResponseError(message, response.status, code);
 }
 
+const withResolvedPhotoUrls = (image: PostGalleryImage): PostGalleryImage => ({
+    ...image,
+    image_url: resolveApiUrl(image.image_url),
+    display_url: resolveApiUrl(image.display_url || image.image_url),
+    thumbnail_url: resolveApiUrl(image.thumbnail_url || image.image_url),
+});
+
 const withResolvedPostMedia = (post: Post): Post => {
     const resolvedImages = (post.images || []).map((image) => resolveApiUrl(image));
     const gallery = (
         post.gallery?.length
-            ? post.gallery.map((image) => ({
-                ...image,
-                image_url: resolveApiUrl(image.image_url),
-                display_url: resolveApiUrl(image.display_url || image.image_url),
-                thumbnail_url: resolveApiUrl(image.thumbnail_url || image.image_url),
-            }))
+            ? post.gallery.map(withResolvedPhotoUrls)
             : resolvedImages.map((imageUrl, index) => ({
                 id: index,
                 image_url: imageUrl,
@@ -172,6 +235,12 @@ const withResolvedPostMedia = (post: Post): Post => {
             ...document,
             file_url: resolveApiUrl(document.file_url),
         })),
+        // Older backends do not send the field yet.
+        videos: (post.videos || []).map((video) => ({
+            ...video,
+            video_url: resolveApiUrl(video.video_url),
+            poster_url: resolveApiUrl(video.poster_url) || null,
+        })),
     };
 };
 
@@ -187,19 +256,25 @@ const withResolvedPollMedia = (status: UserPollStatus): UserPollStatus => ({
 const withResolvedMemeImage = (meme: Meme): Meme => ({ ...meme, image_url: resolveApiUrl(meme.image_url) });
 
 /**
- * Взима списък с всички постове от Django API.
- * @returns Promise<Post[]>
+ * Взима списък с всички постове (без текста им) от Django API.
+ * @param search - Търси в заглавието, текста и автора.
  */
-export async function getPosts(): Promise<Post[]> {
+export async function getPosts(search = ''): Promise<PostCard[]> {
     try {
-        const response = await apiRequest('/api/posts/', { method: 'GET' });
+        const params = new URLSearchParams({ view: 'cards' });
+        if (search) params.set('search', search);
+        const response = await apiRequest(`/api/posts/?${params}`, { method: 'GET' });
 
         if (!response.ok) {
-            throw new Error(await getApiErrorMessage(response, 'Не може да се заредят новините.'));
+            throw new Error(await getApiErrorMessage(response, 'Не можаха да се заредят новините.'));
         }
 
         const data = await response.json();
-        return normalizeArray<Post>(data).map(withResolvedPostMedia);
+        return normalizeArray<PostCard>(data).map((post) => ({
+            ...post,
+            banner: resolveApiUrl(post.banner) || null,
+            gallery: (post.gallery || []).map(withResolvedPhotoUrls),
+        }));
 
     } catch (error) {
         console.error('Грешка при комуникация с API за постове:', error);
@@ -218,7 +293,7 @@ export async function getPost(id: string): Promise<Post | null> {
 
         if (!response.ok) {
             if (response.status === 404) return null;
-            throw new Error(await getApiErrorMessage(response, 'Не може да се зареди публикацията.'));
+            throw new Error(await getApiErrorMessage(response, 'Не можа да се зареди публикацията.'));
         }
 
         const data: Post = await response.json();
@@ -320,7 +395,7 @@ export async function login(credentials: LoginCredentials): Promise<TokenRespons
     const API_URL = `${API_BASE_URL}/api/auth/token/`; // Standard DRF Simple JWT endpoint
 
     try {
-        const response = await fetch(API_URL, {
+        const response = await siteFetch(API_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -330,7 +405,7 @@ export async function login(credentials: LoginCredentials): Promise<TokenRespons
         });
 
         if (!response.ok) {
-            throw await createApiResponseError(response, 'Неуспешна идентификация.');
+            throw await createApiResponseError(response, 'Входът не успя.');
         }
 
         const data: TokenResponse = await response.json();
@@ -353,7 +428,7 @@ export async function loginWithGoogle(credential: string): Promise<GoogleLoginRe
     const API_URL = `${API_BASE_URL}/api/auth/google/`;
 
     try {
-        const response = await fetch(API_URL, {
+        const response = await siteFetch(API_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -365,7 +440,7 @@ export async function loginWithGoogle(credential: string): Promise<GoogleLoginRe
         if (!response.ok) {
             throw new Error(await getApiErrorMessage(
                 response,
-                'Неуспешна идентификация с Google.'
+                'Входът с Google не успя.'
             ));
         }
 
@@ -384,7 +459,7 @@ export async function getComments(postId: string): Promise<Comment[]> {
         const response = await apiRequest(`/api/posts/${postId}/comments/`, { method: 'GET' });
 
         if (!response.ok) {
-            throw new Error(await getApiErrorMessage(response, 'Не може да се заредят коментарите.'));
+            throw new Error(await getApiErrorMessage(response, 'Не можаха да се заредят коментарите.'));
         }
 
         const data = await response.json();
@@ -411,7 +486,7 @@ export async function addComment(postId: string, content: string, parentId?: num
         if (!response.ok) {
             throw new Error(await getApiErrorMessage(
                 response,
-                'Неуспешно изпращане на коментар.'
+                'Коментарът не беше изпратен.'
             ));
         }
 
@@ -456,7 +531,7 @@ export async function getWeeklyPollStatus(): Promise<UserPollStatus> {
     const response = await apiRequest(`/api/poll/status/`, { method: 'GET' });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се зареди седмичната анкета.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се зареди седмичната анкета.'));
     }
 
     return withResolvedPollMedia(await response.json());
@@ -469,7 +544,7 @@ export async function submitWeeklyPollAnswer(questionId: number, selectedOptionI
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се изпрати вашият отговор.'));
+        throw new Error(await getApiErrorMessage(response, 'Отговорът ви не беше изпратен.'));
     }
 
     return withResolvedPollMedia(await response.json());
@@ -495,7 +570,7 @@ export async function linkGoogleAccount(credential: string, currentPassword: str
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Неуспешно свързване с Google.'));
+        throw new Error(await getApiErrorMessage(response, 'Профилът не беше свързан с Google.'));
     }
 
     return response.json();
@@ -507,7 +582,7 @@ export async function getPollStatistics(): Promise<PollStatistics> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Не може да се заредят статистиките на анкетата.'
+            'Не можаха да се заредят статистиките на анкетата.'
         ));
     }
 
@@ -529,7 +604,7 @@ export async function submitContactForm(data: ContactFormData): Promise<{ detail
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се изпрати вашето съобщение.'));
+        throw new Error(await getApiErrorMessage(response, 'Съобщението ви не беше изпратено.'));
     }
 
     return response.json();
@@ -576,7 +651,7 @@ export async function getNotificationTarget(id: string): Promise<NotificationTar
     if (!response.ok) {
         throw await createApiResponseError(
             response,
-            'Не може да се провери съдържанието на известието.',
+            'Известието не може да се отвори.',
         );
     }
     return response.json();
@@ -587,7 +662,7 @@ export async function getNotifications(options?: { archived?: boolean }): Promis
     const response = await apiRequest(`/api/notifications/${query}`, { method: 'GET' });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се заредят известията.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можаха да се заредят известията.'));
     }
 
     const data = await response.json();
@@ -630,7 +705,7 @@ export async function archiveReadNotifications(
 export async function markNotificationRead(id: number): Promise<{ id: number; read_at: string }> {
     const response = await apiRequest(`/api/notifications/${id}/read/`, { method: 'POST' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Известието не може да бъде маркирано като прочетено.'));
+        throw new Error(await getApiErrorMessage(response, 'Известието не можа да се отбележи като прочетено.'));
     }
     return response.json();
 }
@@ -643,7 +718,7 @@ export async function markAllNotificationsRead(
         body: JSON.stringify(channel ? { channel } : {}),
     });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Известията не могат да бъдат маркирани като прочетени.'));
+        throw new Error(await getApiErrorMessage(response, 'Известията не можаха да се отбележат като прочетени.'));
     }
     return response.json();
 }
@@ -725,7 +800,7 @@ export interface PushSubscriptionStatus {
 export async function getPushConfig(): Promise<PushConfig> {
     const response = await apiRequest('/api/push/config/', { method: 'GET' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Push известията не могат да бъдат проверени.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се провери дали известията са включени.'));
     }
     return response.json();
 }
@@ -736,7 +811,7 @@ export async function savePushSubscription(values: PushSubscriptionPayload): Pro
         body: JSON.stringify(values),
     });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Push абонаментът не може да бъде запазен.'));
+        throw new Error(await getApiErrorMessage(response, 'Известията на това устройство не бяха включени.'));
     }
     return response.json();
 }
@@ -753,7 +828,7 @@ export async function getPushSubscriptionStatus(
         },
     );
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Push абонаментът не може да бъде потвърден.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се провери дали известията на това устройство са включени.'));
     }
     return response.json();
 }
@@ -765,7 +840,7 @@ export async function deletePushSubscription(endpoint: string, managementToken?:
         body: JSON.stringify({ endpoint }),
     });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Push абонаментът не може да бъде премахнат.'));
+        throw new Error(await getApiErrorMessage(response, 'Известията на това устройство не бяха изключени.'));
     }
 }
 
@@ -779,7 +854,7 @@ export async function detachPushSubscription(
         body: JSON.stringify({ endpoint, detach: true }),
     });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Push абонаментът не може да бъде откачен от профила.'));
+        throw new Error(await getApiErrorMessage(response, 'Известията на това устройство не можаха да се отделят от профила.'));
     }
     return response.json();
 }
@@ -804,7 +879,7 @@ export interface GlobalSearchResponse {
 export async function globalSearch(query: string): Promise<GlobalSearchResponse> {
     const response = await apiRequest(`/api/search/?q=${encodeURIComponent(query)}`, { method: 'GET' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Търсенето временно не е достъпно.'));
+        throw new Error(await getApiErrorMessage(response, 'Търсенето не успя.'));
     }
     const data = await response.json() as GlobalSearchResponse;
     return {
@@ -922,7 +997,7 @@ export async function askAssistant(body: AssistantQuestion): Promise<AssistantRe
         body: JSON.stringify(body),
     });
     if (!response.ok) {
-        throw await createApiResponseError(response, 'Асистентът не е достъпен в момента.');
+        throw await createApiResponseError(response, 'Асистентът не можа да отговори.');
     }
     const data = await response.json() as Partial<AssistantReply>;
     return {
@@ -964,7 +1039,7 @@ export async function getEvents(): Promise<Event[]> {
     const response = await apiRequest(`/api/events/`, { method: 'GET' });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се заредят събитията.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можаха да се заредят събитията.'));
     }
 
     const data = await response.json();
@@ -987,7 +1062,7 @@ export async function getTermsOfService(): Promise<TermsOfServiceContent | null>
             }
             throw new Error(await getApiErrorMessage(
                 response,
-                'Не може да се заредят Условията за ползване.'
+                'Не можаха да се заредят Условията за ползване.'
             ));
         }
         
@@ -1025,7 +1100,7 @@ export async function register(credentials: RegisterCredentials): Promise<Regist
     const API_URL = `${API_BASE_URL}/api/auth/register/`;
 
     try {
-        const response = await fetch(API_URL, {
+        const response = await siteFetch(API_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -1034,7 +1109,7 @@ export async function register(credentials: RegisterCredentials): Promise<Regist
         });
 
         if (!response.ok) {
-            throw new Error(await getApiErrorMessage(response, 'Регистрацията не бе успешна.'));
+            throw new Error(await getApiErrorMessage(response, 'Регистрацията не успя.'));
         }
 
         const data: RegistrationResponse = await response.json();
@@ -1047,7 +1122,7 @@ export async function register(credentials: RegisterCredentials): Promise<Regist
 }
 
 export async function resendVerificationEmail(email: string): Promise<{ detail: string }> {
-    const response = await fetch(`${API_BASE_URL}/api/auth/verify-email/resend/`, {
+    const response = await siteFetch(`${API_BASE_URL}/api/auth/verify-email/resend/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
@@ -1055,7 +1130,7 @@ export async function resendVerificationEmail(email: string): Promise<{ detail: 
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Имейлът за потвърждение не можа да бъде изпратен.',
+            'Писмото за потвърждение не беше изпратено.',
         ));
     }
     return response.json();
@@ -1077,7 +1152,7 @@ export async function getPrivacyPolicy(): Promise<PrivacyPolicyContent | null> {
             }
             throw new Error(await getApiErrorMessage(
                 response,
-                'Не може да се зареди Политиката за поверителност.'
+                'Не можа да се зареди Политиката за поверителност.'
             ));
         }
 
@@ -1107,7 +1182,7 @@ export async function submitBellSongSuggestion(data: BellSongSuggestionData): Pr
         if (!response.ok) {
             throw new Error(await getApiErrorMessage(
                 response,
-                'Не може да се изпрати вашето предложение.'
+                'Предложението ви не беше изпратено.'
             ));
         }
 
@@ -1137,7 +1212,7 @@ export async function getApprovedSongs(): Promise<ApprovedSong[]> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Не може да се заредят песни за гласуване.'
+            'Не можаха да се заредят песни за гласуване.'
         ));
     }
 
@@ -1191,7 +1266,7 @@ export async function getMemes(week?: string): Promise<Meme[]> {
     const response = await apiRequest(`/api/memes/${query}`, { method: 'GET' });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се заредят мемовете.'));
+        throw new Error(await getApiErrorMessage(response, 'Меметата не можаха да се заредят.'));
     }
 
     const data = await response.json();
@@ -1206,7 +1281,7 @@ export async function getMemeWeeks(before?: string): Promise<MemeWeeksResponse> 
         return { current_week_start: null, voting_ends_at: null, results: [], has_more: false };
     }
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се зареди архивът с мемета.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се зареди архивът с мемета.'));
     }
     const data = await response.json() as MemeWeeksResponse;
     return {
@@ -1223,7 +1298,7 @@ export async function getMemeWinner(): Promise<MemeWinner | null> {
     const response = await apiRequest('/api/memes/winner/', { method: 'GET' });
     if (response.status === 404) return null;
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се зареди мемето на седмицата.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се зареди мемето на седмицата.'));
     }
     const data = await response.json() as Partial<MemeWinner>;
     if (!data.winner || !data.week_start) return null;
@@ -1245,7 +1320,7 @@ export async function submitMeme(data: MemeSubmission): Promise<Meme> {
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се изпрати мемето.'));
+        throw new Error(await getApiErrorMessage(response, 'Мемето не беше изпратено.'));
     }
 
     return withResolvedMemeImage(await response.json());
@@ -1257,7 +1332,7 @@ export async function voteForMeme(memeId: number): Promise<Meme> {
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се изпрати вашето гласуване.'));
+        throw new Error(await getApiErrorMessage(response, 'Гласът ви не беше записан.'));
     }
 
     return withResolvedMemeImage(await response.json());
@@ -1269,7 +1344,7 @@ export async function voteForSong(songId: number): Promise<ApprovedSong> {
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се изпрати вашето гласуване.'));
+        throw new Error(await getApiErrorMessage(response, 'Гласът ви не беше записан.'));
     }
 
     return response.json();
@@ -1289,7 +1364,7 @@ export async function recordConsent(data: ConsentRecordData): Promise<{ detail?:
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се запише съгласието.'));
+        throw new Error(await getApiErrorMessage(response, 'Изборът ви за бисквитките не беше записан.'));
     }
 
     return response.json();
@@ -1309,7 +1384,7 @@ export async function checkUsername(username: string): Promise<{ is_available: b
   try {
     const response = await apiRequest(`/api/auth/check-username/?username=${encodeURIComponent(username)}`, { method: 'GET' });
     if (!response.ok) {
-      throw new Error(await getApiErrorMessage(response, 'Не може да се провери потребителското име.'));
+      throw new Error(await getApiErrorMessage(response, 'Не можа да се провери дали името е свободно.'));
     }
     return response.json();
   } catch (error) {
@@ -1331,9 +1406,9 @@ export async function validatePassword(password: string): Promise<{ is_valid: bo
     if (response.status === 400) {
         const errorData = await response.json().catch(() => null) as ApiErrorPayload | null;
         const errors = errorData ? errorValueToText(errorData.errors ?? errorData) : [];
-        return { is_valid: false, errors: errors.length ? errors : ['Невалидна парола.'] };
+        return { is_valid: false, errors: errors.length ? errors : ['Тази парола не може да се използва. Опитайте с друга.'] };
     }
-    throw new Error(await getApiErrorMessage(response, 'Не може да се валидира паролата в момента.'));
+    throw new Error(await getApiErrorMessage(response, 'Паролата не можа да се провери.'));
   } catch (error) {
     console.error('Грешка при валидация на парола:', error);
     throw error;
@@ -1374,7 +1449,7 @@ export interface ProgramScheduleResponse {
 export async function getProgramSchedule(): Promise<ProgramScheduleResponse> {
     const response = await apiRequest('/api/program/', { method: 'GET' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Не може да се зареди учебната програма.'));
+        throw new Error(await getApiErrorMessage(response, 'Не можа да се зареди учебната програма.'));
     }
     return response.json();
 }
@@ -1388,7 +1463,7 @@ export async function getSiteStatus(): Promise<SiteStatus> {
             // Don't return maintenance mode here, let the error be handled by throwing
             throw new Error(await getApiErrorMessage(
                 response,
-                `Грешка при зареждане на статуса на сайта (${response.status}).`
+                'Настройките на сайта не можаха да се заредят.'
             ));
         }
 
@@ -1413,7 +1488,7 @@ export async function getChangelog(): Promise<ChangelogEntry[]> {
             if (response.status === 404) return []; // No changelog is not an error
             throw new Error(await getApiErrorMessage(
                 response,
-                'Не може да се зареди дневникът на промените.'
+                'Историята на промените не можа да се зареди.'
             ));
         }
 
@@ -1445,7 +1520,7 @@ export async function changeUsername(data: UsernameChangeData): Promise<{ status
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Възникна грешка при смяната на потребителското име.'
+            'Потребителското име не беше сменено.'
         ));
     }
 
@@ -1461,7 +1536,7 @@ export async function updateUserPassword(data: PasswordChangeData): Promise<{ st
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Възникна грешка при смяната на паролата.'
+            'Паролата не беше сменена.'
         ));
     }
 
@@ -1476,7 +1551,7 @@ export async function deactivateMyAccount(): Promise<{ status: string }> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Възникна грешка при деактивирането на профила.'
+            'Профилът не беше деактивиран.'
         ));
     }
 
@@ -1643,7 +1718,7 @@ export async function downloadMyPersonalData(): Promise<{ filename: string }> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Личните данни не могат да бъдат експортирани.'
+            'Файлът с личните ви данни не беше направен.'
         ));
     }
 
@@ -1704,7 +1779,7 @@ export async function getMySongSuggestions(): Promise<ApprovedSong[]> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Неуспешно зареждане на вашите предложения за песни.'
+            'Предложенията ви за песни не можаха да се заредят.'
         ));
     }
     const data = await response.json();
@@ -1714,7 +1789,7 @@ export async function getMySongSuggestions(): Promise<ApprovedSong[]> {
 export async function getMyMemes(): Promise<Meme[]> {
     const response = await apiRequest(`/api/my-content/memes/`, { method: 'GET' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Неуспешно зареждане на вашите мемета.'));
+        throw new Error(await getApiErrorMessage(response, 'Меметата ви не можаха да се заредят.'));
     }
     const data = await response.json();
     return normalizeArray<Meme>(data).map(withResolvedMemeImage);
@@ -1723,7 +1798,7 @@ export async function getMyMemes(): Promise<Meme[]> {
 export async function getMyComments(): Promise<Comment[]> {
     const response = await apiRequest(`/api/my-content/comments/`, { method: 'GET' });
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Неуспешно зареждане на вашите коментари.'));
+        throw new Error(await getApiErrorMessage(response, 'Коментарите ви не можаха да се заредят.'));
     }
     const data = await response.json();
     return normalizeArray<Comment>(data);
@@ -1735,7 +1810,7 @@ export async function deleteMyComment(commentId: number): Promise<void> {
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Неуспешно изтриване на коментара.'));
+        throw new Error(await getApiErrorMessage(response, 'Коментарът не беше изтрит.'));
     }
     // No content is returned on successful deletion
 }
@@ -1748,7 +1823,7 @@ export async function deleteMySongSuggestion(songId: number): Promise<void> {
     if (!response.ok) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Неуспешно изтриване на предложението за песен.'
+            'Предложението не беше изтрито.'
         ));
     }
 }
@@ -1759,7 +1834,7 @@ export async function deleteMyMeme(memeId: number): Promise<void> {
     });
 
     if (!response.ok) {
-        throw new Error(await getApiErrorMessage(response, 'Неуспешно изтриване на мемето.'));
+        throw new Error(await getApiErrorMessage(response, 'Мемето не беше изтрито.'));
     }
 }
 
@@ -1964,7 +2039,7 @@ export async function recordGamificationActivity(
     if (!response.ok && response.status !== 429) {
         throw new Error(await getApiErrorMessage(
             response,
-            'Активността не може да бъде отчетена.',
+            'Точките за това не бяха записани.',
         ));
     }
 }

@@ -42,7 +42,7 @@ const subscriptionPayload = (subscription: PushSubscription) => {
   const p256dh = json.keys?.p256dh;
   const auth = json.keys?.auth;
   if (!json.endpoint || !p256dh || !auth) {
-    throw new Error('Браузърът не върна валиден Push абонамент.');
+    throw new Error('Браузърът не успя да включи известията. Обновете го или опитайте с друг.');
   }
   return { endpoint: json.endpoint, p256dh, auth };
 };
@@ -65,15 +65,15 @@ export async function subscribeToPush(
   publicKey: string,
   preferences: PushDevicePreferences = defaultPushDevicePreferences,
 ) {
-  if (!isPushSupported()) throw new Error('Този браузър не поддържа Push известия.');
+  if (!isPushSupported()) throw new Error('Този браузър не поддържа известия. Опитайте с Chrome, Edge или Firefox.');
   if (!publicKey) {
-    throw new Error('Push известията още не са активирани от администратора.');
+    throw new Error('Известията още не са включени за сайта.');
   }
 
   // Keep the permission prompt directly inside the user's click gesture.
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Браузърът няма разрешение да показва известия.');
+    throw new Error('Известията са забранени за този сайт. Разрешете ги от катинарчето до адреса и опитайте пак.');
   }
 
   const registration = await navigator.serviceWorker.ready;
@@ -81,6 +81,9 @@ export async function subscribeToPush(
   const subscription = existing ?? await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(publicKey),
+  }).catch((error: unknown) => {
+    console.error('Push subscription failed:', error);
+    throw new Error('Браузърът не успя да включи известията. Обновете го или опитайте с друг.');
   });
   try {
     const response = await savePushSubscription({

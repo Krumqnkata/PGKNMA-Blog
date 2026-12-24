@@ -11,7 +11,7 @@ export function AlbumCard({ album, heading: Heading = "h3" }: { album: GalleryAl
       <div className="relative aspect-[16/10] overflow-hidden bg-muted">
         <GalleryPhoto key={cover.image_url} photo={cover} alt={cover.alt_text || cover.title || album.title} />
         <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-medium text-white">
-          <Images className="size-3.5" aria-hidden="true" />{photoCountLabel(album.photos.length)}
+          <Images className="size-3.5" aria-hidden="true" />{photoCountLabel(album.photoCount)}
         </span>
       </div>
       <div className="p-5 sm:p-6">

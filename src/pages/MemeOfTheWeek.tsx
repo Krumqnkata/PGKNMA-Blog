@@ -172,7 +172,7 @@ const MemeOfTheWeek: React.FC = () => {
         setMemes(Array.isArray(fetchedMemes) ? fetchedMemes : []);
         setError(null);
       } catch (err: unknown) {
-        const errorMessage = err instanceof Error ? err.message : 'Неуспешно зареждане на меметата.';
+        const errorMessage = err instanceof Error ? err.message : 'Меметата не можаха да се заредят.';
         setError(errorMessage);
         console.error(err);
         toast({
@@ -213,7 +213,7 @@ const MemeOfTheWeek: React.FC = () => {
       setTitle("");
       setSelectedFile(null);
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : "Неуспешно изпращане. Моля, опитайте отново.";
+      const errorMessage = err instanceof Error ? err.message : "Мемето не беше изпратено. Опитайте пак.";
       toast({
         title: "Грешка при качване",
         description: errorMessage,
@@ -248,7 +248,7 @@ const MemeOfTheWeek: React.FC = () => {
         description: "Вашият глас беше отчетен.",
       });
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : "Вече сте гласували за това меме или възникна друга грешка.";
+      const errorMessage = err instanceof Error ? err.message : "Гласът ви не беше записан. Опитайте пак.";
       toast({
         title: "Грешка при гласуване",
         description: errorMessage,

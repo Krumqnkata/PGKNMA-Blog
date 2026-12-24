@@ -15,7 +15,8 @@ import { ContentSkeleton, QueryEmptyState, QueryErrorState } from "@/components/
 import { InteriorPage, InteriorPageHero, InteriorSection, SectionHeading } from "@/components/InteriorPage";
 import { useAuth } from '@/hooks/use-auth';
 import { useSearchParams } from 'react-router-dom';
-import { siteDateKey, toSiteCalendarDate } from '@/lib/date-time';
+import { toSiteCalendarDate } from '@/lib/date-time';
+import { eventCoversDay, eventDayKeys, isCurrentOrUpcoming } from '@/lib/event-dates';
 
 const SchoolCalendar = () => {
   const { user } = useAuth();
@@ -46,14 +47,11 @@ const SchoolCalendar = () => {
     });
   }, [events, requestedEventId]);
 
-  // Events for selected date - use date string comparison to avoid timezone issues
+  // Every event that covers the selected date, including vacations that started earlier.
   const selectedDateEvents = useMemo(() => {
     if (!Array.isArray(events) || !selectedDate) return [];
     const selectedDateStr = format(selectedDate, "yyyy-MM-dd");
-    return events.filter((event) => {
-      const eventDateStr = siteDateKey(event.start_datetime);
-      return eventDateStr === selectedDateStr;
-    });
+    return events.filter((event) => eventCoversDay(event, selectedDateStr));
   }, [events, selectedDate]);
 
   // Events grouped by date for calendar indicators
@@ -61,8 +59,7 @@ const SchoolCalendar = () => {
     if (!Array.isArray(events)) return new Map<string, number>();
     const map = new Map<string, number>();
     events.forEach((event) => {
-      const dateKey = siteDateKey(event.start_datetime);
-      map.set(dateKey, (map.get(dateKey) || 0) + 1);
+      eventDayKeys(event).forEach((dateKey) => map.set(dateKey, (map.get(dateKey) || 0) + 1));
     });
     return map;
   }, [events]);
@@ -74,9 +71,8 @@ const SchoolCalendar = () => {
   }, [events]);
 
   const upcomingEvents = useMemo(() => {
-    const now = Date.now();
     return (events ?? [])
-      .filter((event) => parseISO(event.start_datetime).getTime() >= now)
+      .filter((event) => isCurrentOrUpcoming(event))
       .filter((event) => selectedCategory === "All" || event.category === selectedCategory)
       .slice()
       .sort((a, b) => parseISO(a.start_datetime).getTime() - parseISO(b.start_datetime).getTime());

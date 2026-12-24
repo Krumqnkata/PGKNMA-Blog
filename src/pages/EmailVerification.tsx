@@ -37,7 +37,7 @@ const EmailVerification = () => {
       const result = await resendVerificationEmail(email.trim());
       setMessage(result.detail);
     } catch (err: unknown) {
-      setMessage(err instanceof Error ? err.message : "Неуспешно повторно изпращане.");
+      setMessage(err instanceof Error ? err.message : "Писмото не беше изпратено. Опитайте пак след малко.");
     } finally {
       setLoading(false);
     }

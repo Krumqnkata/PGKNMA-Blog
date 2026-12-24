@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Search, SlidersHorizontal } from "lucide-react";
-import { getPosts, Post } from '@/lib/api';
+import { getPosts } from '@/lib/api';
 import NewsCard from "@/components/news/NewsCard";
 import NewsPagination from "@/components/news/NewsPagination";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePosts } from "@/hooks/use-posts";
 import { ContentSkeleton, QueryEmptyState, QueryErrorState } from "@/components/query/QueryStates";
 import { InteriorPage, InteriorPageHero, InteriorSection, SectionHeading } from "@/components/InteriorPage";
 
@@ -16,12 +17,18 @@ const ITEMS_PER_PAGE = 9;
 const News = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [searchQuery, setSearchQuery] = useState('');
-    const debouncedSearch = useDebouncedValue(searchQuery, 300);
-    const { data: posts = [], isLoading, error, refetch } = useQuery<Post[], Error>({
-      queryKey: ['posts'],
-      queryFn: getPosts,
+    const debouncedSearch = useDebouncedValue(searchQuery, 300).trim();
+    const allPosts = usePosts();
+    const posts = useMemo(() => allPosts.data ?? [], [allPosts.data]);
+    // The list has no article text, so the server does the searching.
+    const searchResults = useQuery({
+      queryKey: ['posts', 'search', debouncedSearch],
+      queryFn: () => getPosts(debouncedSearch),
+      enabled: Boolean(debouncedSearch),
       staleTime: 5 * 60 * 1000,
+      placeholderData: keepPreviousData,
     });
+    const { data: foundPosts, isLoading, error, refetch } = debouncedSearch ? searchResults : allPosts;
 
     const categorySlug = searchParams.get('category') || null;
 
@@ -43,16 +50,9 @@ const News = () => {
       }
     };
 
-    const filteredPosts = useMemo(() => {
-      const normalizedSearch = debouncedSearch.trim().toLocaleLowerCase('bg');
-      return posts.filter((post) => {
-        const matchesCategory = !categorySlug || post.categories.some((c) => c.full_name === categorySlug);
-        if (!matchesCategory || !normalizedSearch) return matchesCategory;
-
-        return [post.title, post.content, post.author_username]
-          .some((value) => value?.toLocaleLowerCase('bg').includes(normalizedSearch));
-      });
-    }, [debouncedSearch, posts, categorySlug]);
+    const filteredPosts = useMemo(() => (foundPosts ?? []).filter(
+      (post) => !categorySlug || post.categories.some((c) => c.full_name === categorySlug),
+    ), [foundPosts, categorySlug]);
 
     // The page lives in the URL so the browser's Back button returns to the same page of results.
     const pageCount = Math.ceil(filteredPosts.length / ITEMS_PER_PAGE);
@@ -100,7 +100,7 @@ const News = () => {
           description="Събития, успехи и важни моменти от живота на ПГКНМА — подредени ясно и лесни за откриване."
           art="newspaper"
         >
-          {!isLoading && (
+          {!allPosts.isLoading && (
             <div className="mx-auto mt-8 inline-flex items-center gap-2 rounded-xl border bg-card/70 px-4 py-2 text-sm text-muted-foreground shadow-sm backdrop-blur">
               <span className="font-black text-foreground">{posts.length}</span> публикации в <span className="font-black text-foreground">{categories.length || 1}</span> категории
             </div>

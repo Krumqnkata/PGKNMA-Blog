@@ -33,6 +33,7 @@ import { PostPager, RelatedPosts } from '@/components/news/PostNavigation';
 import { PostPrintView } from '@/components/news/PostPrintView';
 import { FittedImage } from '@/components/FittedImage';
 import { usePostPrint } from '@/hooks/use-post-print';
+import { PostVideos } from '@/components/news/PostVideos';
 
 const getReadTime = (content: string, hook: string) => {
     const wordCount = `${content} ${hook}`.split(/\s+/).filter(Boolean).length;
@@ -276,6 +277,8 @@ const Post = () => {
                                         }}
                                     />
                                 </div>
+
+                                <PostVideos videos={post.videos} postTitle={post.title} />
 
                                 {/* Image Gallery Section */}
                                 {galleryImages.length > 0 && (

@@ -20,10 +20,18 @@ const PUBLIC_API_PATHS = [
   /^\/api\/site-status\/?$/
 ];
 
-const offlineJson = () => new Response(JSON.stringify({ detail: "Offline" }), {
+const offlineJson = () => new Response(JSON.stringify({ detail: "Няма връзка със сайта. Проверете интернета и опитайте пак." }), {
   status: 503,
   headers: { "Content-Type": "application/json" }
 });
+
+const offlinePage = () => new Response(
+  `<!doctype html><html lang="bg"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Няма интернет | ПГКНМА Блог</title>
+<style>:root{color-scheme:light dark}body{min-height:90vh;display:grid;place-items:center;margin:0;padding:1.5rem;font:1rem/1.6 system-ui,sans-serif;text-align:center}a{color:inherit;font-weight:600}</style>
+<main><h1>Няма интернет</h1><p>Проверете връзката и опитайте пак.</p><p><a href="">Опитай пак</a></p></main></html>`,
+  { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+);
 
 const cacheCompleteResponse = async (request, response) => {
   const cacheControl = response.headers.get("Cache-Control") || "";
@@ -80,7 +88,9 @@ self.addEventListener("fetch", (event) => {
   ) return;
 
   if (url.pathname.startsWith("/api/")) {
+    // Searches are not kept for offline use: every typed word would be one more copy.
     const isPublicCacheable = !request.headers.has("Authorization")
+      && !url.searchParams.has("search")
       && PUBLIC_API_PATHS.some((pattern) => pattern.test(url.pathname));
     event.respondWith(
       isPublicCacheable
@@ -100,7 +110,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => (
           (await caches.match("/index.html"))
           || (await caches.match("/"))
-          || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })
+          || offlinePage()
         ))
     );
     return;
